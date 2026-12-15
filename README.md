@@ -2,7 +2,7 @@
 
 VBA-макрос для Excel. Раскладывает выгрузку тикетов по листам гугл-таблицы «Зоны ответственности».
 
-Макрос создаёт в файле выгрузки 8 листов. Названия листов и столбцы такие же, как в гугл-таблице, поэтому строки можно копировать туда как есть.
+Макрос создаёт в файле выгрузки 8 листов (версия из `macros/MH_Zony_Otvetstvennosti.txt` — 10 листов). Названия листов и столбцы такие же, как в гугл-таблице, поэтому строки можно копировать туда как есть.
 
 Файл макроса: [`ZonaOtvetstvennosti.bas`](ZonaOtvetstvennosti.bas).
 
@@ -74,7 +74,7 @@ VBA-макрос для Excel. Раскладывает выгрузку тик�
 
 **Статусы только для активных регионов:** Higher quality and resolution file, Not Received, Request a statement for deposit, Refund details needed, Request deposit screenshot, Returned to sender’s account, File does not match ticket.
 
-**Активные регионы:** Afghanistan, Azerbaijan, Bolivia, Canada, Guatemala, Honduras, Iran, Jamaica, Kyrgyzstan, Nicaragua, Panama, Paraguay, Taiwan.
+**Активные регионы:** Afghanistan, Azerbaijan, Bolivia, Canada, Guatemala, Honduras, Iran, Jamaica, Kyrgyzstan, Nicaragua, Panama, Taiwan.
 
 Листы перечислены в том же порядке, что и в гугл-таблице.
 
@@ -82,13 +82,15 @@ VBA-макрос для Excel. Раскладывает выгрузку тик�
 |---|---|---|---|---|---|
 | **Operations B \| BT M** | BT M | MENA 1x | внешний: для всех гео + для активных регионов; без 300 тикетов, ушедших на T&A | см. статусы | 100+ ч |
 | **T&A** | BT M | MENA 1x | 300 тикетов `Received (M)` с листа Operations B \| BT M, которые дольше всех висят в статусе (если меньше 300 — все) | см. статусы | 100+ ч |
-| **T&A(Комментарий)** | любой | любой | внешний `In progress` / `In progress (M)` и в `Internal comment` есть «waiting for TA» | любые | нет |
+| **T&A(Комментарий)** | любой | любой | внешний `In progress` / `In progress (M)` и в `Internal comment` есть «waiting for TA» или «waiting for T&A» | любые | нет |
+| **OP (Комментарий)** | любой | любой | внешний `In progress` / `In progress (M)` и в `Internal comment` есть «waiting for OP» (если есть и метка T&A — тикет уходит на T&A(Комментарий)) | любые | нет |
 | **Operations B \| PSP** | PSP | MENA 1x | внутренний: Customer provided additional info, New | Azerbaijan, Turkey, Kyrgyzstan, Somalia, Iran | 24+ ч |
 | **Operations B \| SMP M** | SMP M | MENA 1x | внешний: для всех гео | любые | 24+ ч |
 | **Operations A \| API** | API | MENA 1x | внутренний: In progress, Revising a pending request, Customer provided additional info, New, Awaiting response from PS | Algeria, Egypt, Morocco, Turkey | 24+ ч |
 | **Operations B \| API** (группа 1) | API | MENA 1x | внутренний: In progress, Awaiting response from PS | Bahrain, Jordan, Iraq, Oman, Saudi Arabia, Tunisia | 24+ ч |
 | **Operations B \| API** (группа 2) | API | MENA 1x | внутренний: Revising a pending request, Customer provided additional info, New, Awaiting response from PS (без In progress) | Azerbaijan, Somalia, Kyrgyzstan, Iran | 24+ ч |
 | **QC \| Mena Leads 1x** | API, BT M, SMP M | Mena Leads 1x | внешний: для всех гео + для активных регионов | см. статусы | нет |
+| **SMP без агента** | SMP, SMP M | любой | любой внешний (`SMP_NO_AGENT_STATUSES` пустой); Agent не SendMePay, в т.ч. пустой | любые | нет |
 
 Тикеты, попавшие на лист **T&A(Комментарий)**, на другие листы не попадают. Тикет с пометкой «waiting for TA» в другом статусе считается обычным и распределяется по общим правилам. Реферал на всех листах любой.
 
@@ -118,3 +120,5 @@ Private Const HOURS_BTM As Double = 100
 24.11.2026: в API Team B мониторинга добавлены Iraq, Tunisia (только Awaiting response from PS / In progress, как Bahrain) и Kyrgyzstan, Iran (все статусы, кроме In progress) — по тем же правилам, что в MH; Referal/Agent не ограничены.
 
 25.11.2026: MH — новые правила Operations A | API: страны из списка мониторинга (по Country, иначе по валюте), кроме стран Team B; MENA 1x, 24+ ч, 5 статусов; исключены пары страна-реферал (зона L1), кроме дополнительных списков (Sudan/South Sudan/Afghanistan/Egypt: New/CPAI/Revising; Egypt/Algeria/Morocco/Mauritania: In progress). Настройки: API_A_GEO, API_A_EXCL_PAIRS, API_A_EXTRA, CURRENCY_GEO.
+
+15.12.2026: в `macros/MH_Zony_Otvetstvennosti.txt` залита версия от коллег (MH-0021, release 11). Новое: листы «OP (Комментарий)» и «SMP без агента» (тикеты с листа OP убираются с остальных листов; SMP без агента не попадают на Operations B | SMP M), метка «waiting for T&A» для T&A(Комментарий), Paraguay убран из активных гео и команды A, в Operations A | API добавлен Awaiting response from PS для Egypt/Algeria/Morocco с любым рефералом и колонки Тема/Агент/Субагент, на листе T&A кнопки копирования «Все» и блоками по 100 строк. В выгрузке теперь обязательны столбцы `Agent` и `Subagent`. `ZonaOtvetstvennosti.bas` не обновлялся.

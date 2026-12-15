@@ -1,9 +1,16 @@
-﻿Option Explicit
+﻿' MH_ID: MH-0021
+' MH_DISPLAY: MH_Zony_Otvetstvennosti
+' MH_ENTRY: MH_Zony_Otvetstvennosti
+' MH_RELEASE: 11
+' MH_SOURCE_UPDATED: 11.12.2026 18:56
+' MH_HASH: e39c8e92124fb2d8232276eda7837777cae3db7631b628c780254dc0fd633fe1
+' MH_MANAGED: True
+Option Explicit
 
 '=====================================================================================
 ' Макрос «Зоны ответственности»
 '
-' Берёт выгрузку тикетов (лист "Report"), создаёт в этой же книге 8 листов
+' Берёт выгрузку тикетов (лист "Report"), создаёт в этой же книге 10 листов
 ' с теми же названиями и столбцами, что в гугл-таблице, и раскладывает
 ' тикеты по листам. Дальше строки остаётся скопировать в гугл-таблицу.
 '
@@ -19,6 +26,8 @@
 ' 25.11.2026: новые правила Operations A | API - страны из макроса мониторинга (по Country,
 ' иначе по валюте), кроме стран команды B; исключены пары страна-реферал (зона L1),
 ' кроме дополнительных списков API_A_EXTRA.
+' 15.12.2026: в Operations A | API добавлен статус Awaiting response from PS для Egypt, Algeria,
+' Morocco с любым рефералом, в т.ч. webDefault (последняя группа в API_A_EXTRA).
 
 '------------------------------------ НАСТРОЙКИ ------------------------------------
 
@@ -37,6 +46,11 @@ Private Const HOURS_CRIT As Double = 72    ' с какого часа стави
 ' T&A(Комментарий): метка в Internal comment и статус, при котором тикет туда уходит
 ' ("In progress (M)" и "In progress"). С другим статусом тикет считается обычным.
 Private Const TA_MARK As String = "waiting for TA"
+Private Const OP_MARK As String = "waiting for OP"
+Private Const TA_MARK_ALT As String = "waiting for T&A"
+' SMP без агента: все тикеты SMP, где Agent не SendMePay (в т.ч. пустой), в любом внешнем статусе.
+' 08.12.2026: фильтр по статусам снят. Чтобы снова ограничить, перечислите статусы через ";".
+Private Const SMP_NO_AGENT_STATUSES As String = ""
 Private Const TA_STATUS As String = "In progress"
 
 ' T&A: сколько тикетов и в каком внешнем статусе забрать с листа Operations B | BT M
@@ -58,7 +72,7 @@ Private Const ST_ACTIVE_GEO As String = "Higher quality and resolution file;Not 
 
 ' Активные регионы
 Private Const ACTIVE_GEO As String = "Afghanistan;Azerbaijan;Bolivia;Canada;Guatemala;Honduras;Iran;" & _
-    "Jamaica;Kyrgyzstan;Nicaragua;Panama;Paraguay;Taiwan"
+    "Jamaica;Kyrgyzstan;Nicaragua;Panama;Taiwan"
 
 ' Operations B | PSP: внутренние статусы (столбец Status) и гео
 Private Const PSP_STATUS As String = "Customer provided additional info;New"
@@ -70,7 +84,7 @@ Private Const PSP_GEO As String = "Azerbaijan;Turkey;Kyrgyzstan;Somalia;Iran"
 ' API_GEO_B2) в команду A не попадают никогда.
 Private Const API_A_GEO As String = "Azerbaijan;Algeria;Afghanistan;Bahrain;Bolivia;Guatemala;Honduras;" & _
     "Djibouti;Egypt;Jordan;Iraq;Iran;Yemen;Canada;Qatar;Kuwait;Kyrgyzstan;Lebanon;Libya;" & _
-    "Mauritania;Morocco;Nicaragua;United Arab Emirates;Oman;Palestine;Panama;Paraguay;" & _
+    "Mauritania;Morocco;Nicaragua;United Arab Emirates;Oman;Palestine;Panama;" & _
     "Saudi Arabia;Syria;Somalia;Sudan;Taiwan;Tunisia;Turkey;South Sudan"
 ' Внутренние статусы (столбец Status)
 Private Const API_STATUS_A As String = "In progress;Revising a pending request;" & _
@@ -88,12 +102,13 @@ Private Const API_A_EXCL_PAIRS As String = "Afghanistan:webDefault;Algeria:webDe
 ' Iran указан по заданию, но он в команде B, поэтому фактически игнорируется.
 Private Const API_A_EXTRA As String = "Sudan,South Sudan,Iran,Afghanistan,Egypt=" & _
     "New,Customer provided additional info,Revising a pending request|" & _
-    "Egypt,Algeria,Morocco,Mauritania=In progress"
+    "Egypt,Algeria,Morocco,Mauritania=In progress|" & _
+    "Egypt,Algeria,Morocco=Awaiting response from PS"
 ' Валюта тикета -> страна (как L2_CountryFromCurrency в мониторинге)
 Private Const CURRENCY_GEO As String = "AZN:Azerbaijan;DZD:Algeria;AFN:Afghanistan;BHD:Bahrain;" & _
     "BOB:Bolivia;GTQ:Guatemala;HNL:Honduras;DJF:Djibouti;EGP:Egypt;IQD:Iraq;IRR:Iran;YER:Yemen;" & _
     "CAD:Canada;QAR:Qatar;KWD:Kuwait;KGS:Kyrgyzstan;LBP:Lebanon;LYD:Libya;MRU:Mauritania;" & _
-    "MAD:Morocco;NIO:Nicaragua;AED:United Arab Emirates;OMR:Oman;PAB:Panama;PYG:Paraguay;" & _
+    "MAD:Morocco;NIO:Nicaragua;AED:United Arab Emirates;OMR:Oman;PAB:Panama;" & _
     "SAR:Saudi Arabia;SYP:Syria;SOS:Somalia;SDG:Sudan;TWD:Taiwan;TND:Tunisia;TRY:Turkey;" & _
     "SSP:South Sudan;JMD:Jamaica"
 
@@ -129,7 +144,9 @@ Private Const SH_SMP As Long = 5
 Private Const SH_API_B As Long = 6
 Private Const SH_API_A As Long = 7
 Private Const SH_QC As Long = 8
-Private Const SH_COUNT As Long = 8
+Private Const SH_SMP_NO_AGENT As Long = 9
+Private Const SH_OP_COMMENT As Long = 10
+Private Const SH_COUNT As Long = 10
 
 ' Названия листов из прошлых версий - удаляются при пересоздании
 Private Const OLD_SHEETS As String = "T&A x Operations B | BT M"
@@ -143,11 +160,13 @@ Private aApiStB1 As Variant, aGeoB1 As Variant, aApiStB2 As Variant, aGeoB2 As V
 Private aQcTypes As Variant, aDepTypes As Variant, aDepTopics As Variant
 Private kTaMark As String, kTaStatus As String, kDeptMain As String, kDeptLeads As String
 Private kTopStatus As String
+Private aSmpNoAgentSt As Variant
 
 ' Номера столбцов выгрузки
 Private cType As Long, cDept As Long, cGeo As Long, cRef As Long, cTid As Long, cUid As Long
 Private cExt As Long, cStatus As Long, cCreated As Long, cProc As Long, cComment As Long
 Private cTopic As Long, cUserType As Long, cCurrency As Long
+Private cAgent As Long, cSubagent As Long
 
 '=====================================================================================
 ' ГЛАВНЫЙ МАКРОС
@@ -169,7 +188,7 @@ Public Sub MH_Zony_Otvetstvennosti()
         Exit Sub
     End If
 
-    data = src.UsedRange.Value
+    data = src.UsedRange.value
     If Not IsArray(data) Then
         MsgBox U("\u041b\u0438\u0441\u0442 \u0441 \u0432\u044b\u0433\u0440\u0443\u0437\u043a\u043e\u0439 \u043f\u0443\u0441\u0442\u043e\u0439."), vbExclamation
         Exit Sub
@@ -207,6 +226,8 @@ Public Sub MH_Zony_Otvetstvennosti()
         If tgt(r) > 0 Then cnt(tgt(r)) = cnt(tgt(r)) + 1
     Next r
 
+    KeepOPUnique data, tgt, hrs, nRows, cnt
+
     ' 1a. T&A: забираем с BT M самые старые тикеты в статусе TA_TOP_STATUS
     PickTopReceived data, tgt, hrs, nRows, cnt
 
@@ -220,13 +241,14 @@ Public Sub MH_Zony_Otvetstvennosti()
     For k = LBound(oldNames) To UBound(oldNames)
         DeleteSheetIfExists wb, CStr(oldNames(k)), src
     Next k
+    DeleteSheetIfExists wb, U("SMP \u0432\u044b\u0432\u043e\u0434\u044b \u0431\u0435\u0437 \u0430\u0433\u0435\u043d\u0442\u0430"), src
     Application.DisplayAlerts = True
 
     Dim prevWs As Worksheet, firstDataWs As Worksheet, firstWs As Worksheet
     Dim sheetOrder As Variant, orderIndex As Long
     Set prevWs = src
     ' Порядок вкладок соответствует рабочей Google-таблице.
-    sheetOrder = Array(SH_TA_COMMENT, SH_QC, SH_API_B, SH_PSP, SH_SMP, SH_BTM, SH_TA_TOP, SH_API_A)
+    sheetOrder = Array(SH_TA_COMMENT, SH_OP_COMMENT, SH_QC, SH_API_B, SH_PSP, SH_SMP, SH_BTM, SH_TA_TOP, SH_API_A, SH_SMP_NO_AGENT)
     For orderIndex = LBound(sheetOrder) To UBound(sheetOrder)
         k = CLng(sheetOrder(orderIndex))
         Set prevWs = BuildSheet(wb, prevWs, k, data, tgt, hrs, cnt(k), nRows)
@@ -279,16 +301,40 @@ Private Function Classify(data As Variant, ByVal r As Long, ByVal h As Double) A
     st = NormStatus(data(r, cStatus))
     cm = LCase$(CStr(data(r, cComment)))
 
-    ' Для типов из DEPOSIT_ONLY_TYPES (BT M) - только депозиты, выводы никуда не идут
+    ' Comment sheets: same topic restriction as the existing T&A sheet.
+    ' T&A has priority if both markers occur; OP precedes regular routing.
+    Dim commentEligible As Boolean, agentKey As String
+    commentEligible = True
     If InList(tType, aDepTypes) Then
-        If Not InList(NormKey(data(r, cTopic)), aDepTopics) Then Exit Function
+        commentEligible = InList(NormKey(data(r, cTopic)), aDepTopics)
+    End If
+    If commentEligible And ext = kTaStatus Then
+        If InStr(1, cm, kTaMark, vbBinaryCompare) > 0 Or _
+           InStr(1, cm, LCase$(TA_MARK_ALT), vbBinaryCompare) > 0 Then
+            Classify = SH_TA_COMMENT
+            Exit Function
+        End If
+        If InStr(1, cm, LCase$(OP_MARK), vbBinaryCompare) > 0 Then
+            Classify = SH_OP_COMMENT
+            Exit Function
+        End If
     End If
 
-    ' T&A(Комментарий) - все типы и департаменты; такие тикеты не попадают на другие листы
-    If InStr(1, cm, kTaMark, vbBinaryCompare) > 0 And ext = kTaStatus Then
-        Classify = SH_TA_COMMENT
-        Exit Function
+    ' SMP without an agent: no topic, department, time or status restriction.
+    If tType = "smp" Or tType = "smp m" Then
+        If Not IsError(data(r, cAgent)) Then
+            agentKey = NormKey(data(r, cAgent))
+            If agentKey <> "sendmepay" Then
+                If Len(SMP_NO_AGENT_STATUSES) = 0 Or InList(ext, aSmpNoAgentSt) Then
+                    Classify = SH_SMP_NO_AGENT
+                    Exit Function
+                End If
+            End If
+        End If
     End If
+
+    ' Preserve the deposit-only restriction for regular routing.
+    If Not commentEligible Then Exit Function
 
     If dept = kDeptMain Then
         Select Case tType
@@ -314,6 +360,45 @@ Private Function Classify(data As Variant, ByVal r As Long, ByVal h As Double) A
         If InList(tType, aQcTypes) And h >= HOURS_QC And ExtStatusRule(ext, geo) Then Classify = SH_QC
     End If
 End Function
+
+' OP ticket IDs must not appear on another output sheet.
+Private Sub KeepOPUnique(data As Variant, tgt() As Long, hrs() As Double, ByVal nRows As Long, cnt() As Long)
+    Dim opRows As Object, r As Long, key As String, chosen As Long
+    Set opRows = CreateObject("Scripting.Dictionary")
+    For r = 2 To nRows
+        If tgt(r) = SH_OP_COMMENT Then
+            key = NormKey(data(r, cTid))
+            If Len(key) > 0 Then
+                If Not opRows.Exists(key) Then
+                    opRows.Add key, r
+                ElseIf hrs(r) > hrs(CLng(opRows(key))) Then
+                    opRows(key) = r
+                End If
+            End If
+        End If
+    Next r
+    If opRows.count = 0 Then Exit Sub
+    For r = 2 To nRows
+        If tgt(r) = SH_TA_COMMENT Then
+            key = NormKey(data(r, cTid))
+            If opRows.Exists(key) Then
+                chosen = CLng(opRows(key))
+                If tgt(chosen) <> SH_TA_COMMENT Then opRows(key) = r
+            End If
+        End If
+    Next r
+    For r = 2 To nRows
+        If tgt(r) > 0 Then
+            key = NormKey(data(r, cTid))
+            If opRows.Exists(key) Then
+                If r <> CLng(opRows(key)) Then
+                    cnt(tgt(r)) = cnt(tgt(r)) - 1
+                    tgt(r) = 0
+                End If
+            End If
+        End If
+    Next r
+End Sub
 
 ' T&A: из тикетов листа Operations B | BT M в статусе TA_TOP_STATUS
 ' переносит TA_TOP_COUNT самых долго висящих на лист T&A
@@ -395,11 +480,13 @@ Private Function SheetName(ByVal k As Long) As String
         Case SH_BTM:   SheetName = "Operations B | BT M"
         Case SH_TA_TOP: SheetName = "T&A"
         Case SH_TA_COMMENT: SheetName = "T&A(" & U("\u041a\u043e\u043c\u043c\u0435\u043d\u0442\u0430\u0440\u0438\u0439") & ")"
+        Case SH_OP_COMMENT: SheetName = "OP (" & U("\u041a\u043e\u043c\u043c\u0435\u043d\u0442\u0430\u0440\u0438\u0439") & ")"
         Case SH_PSP:   SheetName = "Operations B | PSP"
         Case SH_SMP:   SheetName = "Operations B | SMP M"
         Case SH_API_B: SheetName = "Operations B | API"
         Case SH_API_A: SheetName = "Operations A | API"
         Case SH_QC:    SheetName = "QC | Mena Leads 1x"
+        Case SH_SMP_NO_AGENT: SheetName = U("SMP \u0431\u0435\u0437 \u0430\u0433\u0435\u043d\u0442\u0430")
     End Select
 End Function
 
@@ -409,12 +496,17 @@ End Function
 '   INT  - Внутренний статус  CRT  - Дата создания     INS - Во внешнем статусе с
 '   HRS  - Время обработки    CRIT - Критический 72ч+  PROC - Статус обработки (пусто)
 '   TCOM - Комментарий тикета COM  - Комментарий (пусто)
+'   TOPIC - Тема (Topic)     AGENT - Агент            SUBAGENT - Субагент
 Private Function SheetFields(ByVal k As Long) As Variant
     Select Case k
-        Case SH_TA_TOP, SH_TA_COMMENT, SH_QC
+        Case SH_TA_TOP, SH_TA_COMMENT, SH_OP_COMMENT, SH_QC
             SheetFields = Split("VIP;TYPE;DEPT;GEO;REF;TID;UID;EXT;INT;CRT;INS;HRS;CRIT;PROC;TCOM;COM", ";")
+        Case SH_SMP_NO_AGENT
+            SheetFields = Split("VIP;TYPE;DEPT;AGENT;GEO;REF;TID;UID;INT;CRT;INS;HRS;CRIT;PROC;TCOM;COM", ";")
         Case SH_PSP
             SheetFields = Split("VIP;TYPE;DEPT;GEO;REF;TID;UID;INT;CRT;INS;HRS;CRIT;PROC;TCOM;COM", ";")
+        Case SH_API_A
+            SheetFields = Split("VIP;TYPE;DEPT;TOPIC;GEO;REF;AGENT;SUBAGENT;TID;UID;EXT;CRT;INS;HRS;CRIT;PROC;TCOM;COM", ";")
         Case Else
             SheetFields = Split("VIP;TYPE;DEPT;GEO;REF;TID;UID;EXT;CRT;INS;HRS;CRIT;PROC;TCOM;COM", ";")
     End Select
@@ -424,6 +516,9 @@ End Function
 Private Function FieldHeader(ByVal code As String, ByVal k As Long) As String
     Select Case code
         Case "VIP":  FieldHeader = "VIP"
+        Case "AGENT": FieldHeader = U("\u0410\u0433\u0435\u043d\u0442")
+        Case "SUBAGENT": FieldHeader = U("\u0421\u0443\u0431\u0430\u0433\u0435\u043d\u0442")
+        Case "TOPIC": FieldHeader = U("\u0422\u0435\u043c\u0430")
         Case "TYPE": FieldHeader = U("\u0422\u0438\u043f \u0442\u0438\u043a\u0435\u0442\u0430")
         Case "DEPT": FieldHeader = U("\u0414\u0435\u043f\u0430\u0440\u0442\u0430\u043c\u0435\u043d\u0442")
         Case "GEO":  FieldHeader = U("\u0413\u0415\u041e")
@@ -438,7 +533,7 @@ Private Function FieldHeader(ByVal code As String, ByVal k As Long) As String
         Case "CRIT": FieldHeader = U("\u041a\u0440\u0438\u0442\u0438\u0447\u0435\u0441\u043a\u0438\u0439") & vbLf & U("72\u0447+")
         Case "PROC": FieldHeader = U("C\u0442\u0430\u0442\u0443\u0441 \u043e\u0431\u0440\u0430\u0431\u043e\u0442\u043a\u0438")
         Case "TCOM"
-            If k = SH_PSP Then FieldHeader = U("\u041a\u043e\u043c\u043c\u0435\u043d\u0442\u0430\u0440\u0438\u0439 \u0442\u0438\u043a\u0435\u0442\u0430") Else FieldHeader = U("\u041a\u043e\u043c\u043c\u0435\u043d\u0430\u0440\u0438\u0439 \u0442\u0438\u043a\u0435\u0442\u0430")
+            If k = SH_PSP Or k = SH_SMP_NO_AGENT Then FieldHeader = U("\u041a\u043e\u043c\u043c\u0435\u043d\u0442\u0430\u0440\u0438\u0439 \u0442\u0438\u043a\u0435\u0442\u0430") Else FieldHeader = U("\u041a\u043e\u043c\u043c\u0435\u043d\u0430\u0440\u0438\u0439 \u0442\u0438\u043a\u0435\u0442\u0430")
         Case "COM":  FieldHeader = U("\u041a\u043e\u043c\u043c\u0435\u043d\u0442\u0430\u0440\u0438\u0439")
     End Select
 End Function
@@ -451,7 +546,7 @@ Private Function BuildSheet(wb As Workbook, afterWs As Worksheet, ByVal k As Lon
     Dim ws As Worksheet, flds As Variant, nC As Long, c As Long, i As Long, r As Long
     Dim idx() As Long, idxVipFirst() As Long, out() As Variant, code As String, sortedPos As Long
 
-    Set ws = wb.Worksheets.Add(After:=afterWs)
+    Set ws = wb.Worksheets.Add(after:=afterWs)
     ws.Name = SheetName(k)
 
     flds = SheetFields(k)
@@ -506,6 +601,9 @@ Private Function BuildSheet(wb As Workbook, afterWs As Worksheet, ByVal k As Lon
                     Else
                         out(i + 1, c) = U("\u041d\u0435\u0442")
                     End If
+                Case "AGENT": out(i + 1, c) = CellText(data(r, cAgent))
+                Case "SUBAGENT": out(i + 1, c) = CellText(data(r, cSubagent))
+                Case "TOPIC": out(i + 1, c) = CellText(data(r, cTopic))
                 Case "TYPE": out(i + 1, c) = CStr(data(r, cType))
                 Case "DEPT": out(i + 1, c) = CStr(data(r, cDept))
                 Case "GEO":  out(i + 1, c) = CStr(data(r, cGeo))
@@ -537,7 +635,7 @@ Private Function BuildSheet(wb As Workbook, afterWs As Worksheet, ByVal k As Lon
         End With
     Next c
 
-    ws.Range(ws.Cells(1, 1), ws.Cells(n + 1, nC)).Value = out
+    ws.Range(ws.Cells(1, 1), ws.Cells(n + 1, nC)).value = out
 
     ' Оформление
     With ws.Range(ws.Cells(1, 1), ws.Cells(1, nC))
@@ -551,10 +649,13 @@ Private Function BuildSheet(wb As Workbook, afterWs As Worksheet, ByVal k As Lon
         Select Case CStr(flds(c - 1))
             Case "CRT", "INS": ws.Columns(c).ColumnWidth = 20
             Case "EXT", "INT": ws.Columns(c).ColumnWidth = 30
+            Case "TOPIC", "AGENT": ws.Columns(c).ColumnWidth = 22
+            Case "SUBAGENT":   ws.Columns(c).ColumnWidth = 40
             Case "TCOM":       ws.Columns(c).ColumnWidth = 50
             Case "COM":        ws.Columns(c).ColumnWidth = 30
         End Select
     Next c
+    If k = SH_TA_TOP Then AddTACopyButtons ws, n, nC
     ws.Activate
     ActiveWindow.FreezePanes = False
     ws.Range("A2").Select
@@ -608,6 +709,8 @@ Private Function MapColumns(data As Variant) As String
     cUserType = HeaderCol(data, "Type"):         If cUserType = 0 Then m = m & "Type" & vbLf
     ' Необязательный: без него страна по валюте для команды A не определяется
     cCurrency = HeaderCol(data, "Ticket currency")
+    cAgent = HeaderCol(data, "Agent"): If cAgent = 0 Then m = m & "Agent" & vbLf
+    cSubagent = HeaderCol(data, "Subagent"): If cSubagent = 0 Then m = m & "Subagent" & vbLf
     MapColumns = m
 End Function
 
@@ -623,6 +726,7 @@ End Function
 
 Private Sub InitLists()
     aStAll = PrepList(ST_ALL_GEO, True)
+    aSmpNoAgentSt = PrepList(SMP_NO_AGENT_STATUSES, True)
     aStActive = PrepList(ST_ACTIVE_GEO, True)
     aActiveGeo = PrepList(ACTIVE_GEO, False)
     aPspSt = PrepList(PSP_STATUS, True)
@@ -788,6 +892,12 @@ Private Function DateOrEmpty(ByVal v As Variant) As Variant
     If ParseDate(v, d) Then DateOrEmpty = d Else DateOrEmpty = Empty
 End Function
 
+' Значение ячейки как текст; ошибки (#N/A и т.п.) и пустые - пустая строка
+Private Function CellText(ByVal v As Variant) As String
+    If IsError(v) Or IsNull(v) Or IsEmpty(v) Then Exit Function
+    CellText = CStr(v)
+End Function
+
 ' ID - числом (без ".0"), если это число; иначе как текст
 Private Function ToNumberOrText(ByVal v As Variant) As Variant
     If IsError(v) Or IsEmpty(v) Or IsNull(v) Then
@@ -886,3 +996,65 @@ Private Function U(ByVal s As String) As String
     Loop
     U = res
 End Function
+
+' Buttons are part of this module; the optional argument hides the handler from Alt+F8.
+Private Sub AddTACopyButtons(ByVal ws As Worksheet, ByVal n As Long, ByVal nC As Long)
+    Dim i As Long, firstRow As Long, lastRow As Long, caption As String
+    Dim host As Range, shp As Shape, target As String
+    ws.Rows(1).RowHeight = 46
+    For i = 0 To 3
+        Set host = ws.Cells(1, i + 1)
+        If i = 0 Then
+            firstRow = 2
+            lastRow = n + 1
+            caption = U("\u0412\u0441\u0435") & " (" & n & ")"
+        Else
+            firstRow = 2 + (i - 1) * 100
+            lastRow = Application.Min(i * 100 + 1, n + 1)
+            caption = CStr((i - 1) * 100 + 1) & "-" & CStr(i * 100)
+        End If
+        target = ""
+        If firstRow <= lastRow Then
+            target = ws.Range(ws.Cells(firstRow, 1), ws.Cells(lastRow, nC)).Address(False, False)
+            If i > 0 Then caption = CStr(firstRow - 1) & "-" & CStr(lastRow - 1)
+        End If
+        Set shp = ws.Shapes.AddShape(msoShapeRoundedRectangle, host.Left + 3, host.top + 25, host.Width - 6, 18)
+        With shp
+            .Name = "MH_ZO_TA_Copy_" & CStr(i)
+            .AlternativeText = target
+            If Len(target) > 0 Then
+                .OnAction = "'" & Replace(ThisWorkbook.Name, "'", "''") & "'!MH_ZO_CopyBlock"
+                .Fill.ForeColor.RGB = RGB(31, 78, 121)
+            Else
+                .Fill.ForeColor.RGB = RGB(150, 150, 150)
+            End If
+            .Line.Visible = msoFalse
+            .TextFrame2.TextRange.text = caption
+            .TextFrame2.TextRange.Font.Size = 9
+            .TextFrame2.TextRange.Font.Bold = msoTrue
+            .TextFrame2.TextRange.Font.Fill.ForeColor.RGB = RGB(255, 255, 255)
+            .TextFrame2.MarginLeft = 1
+            .TextFrame2.MarginRight = 1
+            .TextFrame2.MarginTop = 0
+            .TextFrame2.MarginBottom = 0
+            .TextFrame2.VerticalAnchor = msoAnchorMiddle
+            .TextFrame2.TextRange.ParagraphFormat.Alignment = msoAlignCenter
+            .Placement = xlMoveAndSize
+        End With
+    Next i
+End Sub
+
+Public Sub MH_ZO_CopyBlock(Optional ByVal HideFromMacroDialog As Boolean = True)
+    Dim ws As Worksheet, shp As Shape, target As Range
+    On Error GoTo CopyFail
+    Set ws = ActiveSheet
+    Set shp = ws.Shapes(CStr(Application.Caller))
+    If Len(shp.AlternativeText) = 0 Then Exit Sub
+    Set target = ws.Range(shp.AlternativeText)
+    target.Copy
+    Application.StatusBar = U("\u0414\u0430\u043d\u043d\u044b\u0435 \u0441\u043a\u043e\u043f\u0438\u0440\u043e\u0432\u0430\u043d\u044b: ") & target.Address(False, False)
+    Exit Sub
+CopyFail:
+    Application.StatusBar = False
+    MsgBox Err.Description, vbExclamation
+End Sub
